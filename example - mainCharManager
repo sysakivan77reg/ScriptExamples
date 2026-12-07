@@ -1,0 +1,1418 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using Mirror;
+using DG.Tweening;
+using System.Linq;
+using TMPro;
+using UnityEngine.UI;
+using UnityEngine.Rendering;
+public class mechStats : NetworkBehaviour
+{
+    [Header("states")]
+    public List<ItemData> allCargoItems;
+    [SyncVar]public bool isDummy = false;
+    public List<int> dummyModules;
+    public bool controlsEnabled = true;
+    bool escMenuOpened = false;
+    bool dummyRespawned = false;
+    public int hullId;
+    public List<Material> allChildMats;
+    public List<armorLogic> allArmor;
+    public List<ItemData> allModules;
+    public List<Transform> smallAMPoints;
+    public List<Transform> netAMPoints;
+    [SyncVar(hook = nameof(mod1idApplied))] public int module1id;
+    [SyncVar(hook = nameof(mod2idApplied))] public int module2id;
+    [SyncVar(hook = nameof(mod3idApplied))] public int module3id;
+    [SyncVar(hook = nameof(mod4idApplied))] public int module4id;
+    public List<ItemData> allSubsystems;
+    [SyncVar(hook = nameof(ss1idApplied))] public int subsystem1id;
+    [SyncVar(hook = nameof(ss2idApplied))] public int subsystem2id;
+    [SyncVar(hook = nameof(ss3idApplied))] public int subsystem3id;
+    [SyncVar(hook = nameof(ss4idApplied))] public int subsystem4id;
+    [SyncVar(hook = nameof(ss5idApplied))] public int subsystem5id;
+    [Header("stats additions")]
+    [SyncVar]public float moduleDurabilityAdd;
+    [SyncVar]public float maxSpeedAdd;
+    [SyncVar]public float moduleRegenAdd;
+    [SyncVar]public float reloadSpeedAdd;
+    [SyncVar]public float ammoCapacityAdd;
+    [SyncVar]public float turretRotationSpeedAdd;
+    public bool nvdIsOn = false;
+    [SyncVar(hook = nameof(OnCamoToogled))]public bool camoIsOn = false;
+    [Header(" ")]
+    [Header("armor")]
+    GameObject commanderStateNotifierInstance;
+    GameObject driverStateNotifierInstance;
+    GameObject engineStateNotifierInstance;
+    GameObject aimingDriveLStateNotifierInstance;
+    GameObject aimingDriveRStateNotifierInstance;
+    GameObject ammoStorageLStateNotifierInstance;
+    GameObject ammoStorageRStateNotifierInstance;
+    public GameObject armorStateNotifier;
+    public armorLogic driver;
+    public armorLogic commander;
+    public armorLogic engine;
+    public armorLogic aimingDriveL;
+    public armorLogic aimingDriveR;
+    public armorLogic ammoStorageL;
+    public armorLogic ammoStorageR;
+    [SyncVar(hook = nameof(OnDriverDurabilityChanged))] public float driverDurability;
+    [SyncVar(hook = nameof(OnCommanderDurabilityChanged))] public float commanderDurability;
+    [SyncVar(hook = nameof(OnEngineDurabilityChanged))] public float engineDurability;
+    [SyncVar(hook = nameof(OnAimingDriveLDurabilityChanged))] public float aimingDriveLDurability;
+    [SyncVar(hook = nameof(OnAimingDriveRDurabilityChanged))] public float aimingDriveRDurability;
+    [SyncVar(hook = nameof(OnAmmoStorageLDurabilityChanged))] public float ammoStorageLDurability;
+    [SyncVar(hook = nameof(OnAmmoStorageRDurabilityChanged))] public float ammoStorageRDurability;
+    public Color fullHpColor;
+    public Color hitHpColor;
+    public Color lowHpColor;
+    public bool ammoLExploded = false;
+    public bool ammoRExploded = false;
+    [Header("References")]
+    Sequence killcamSeq;
+    globalDb globalDb;
+    public Image apGrid;
+    public GameObject hotbarCell;
+    public Transform hotbar;
+    public Volume nvd;
+    public Transform legsParent;
+    public Animator animator;
+    public GameObject previousVicCam;
+    public Camera hullStateCam;
+    public RenderTexture rtSelf;
+    public RenderTexture rtOther;
+    public List<GameObject> armorGos;
+    public List<Transform> weaponPivots;
+    [SyncVar] public string nickname;
+    [SyncVar]public NetworkIdentity lastAttacker;
+    public string lastAttackerName;
+    public GameObject killNotifier;
+    public Transform killNotifierPos;
+    [Header("vfx")]
+    public List<GameObject> allLights;
+    [SyncVar(hook = nameof(OnLightsToogle))] public bool lightsOn = false;
+    public GameObject deathFlash;
+    public GameObject deathFire;
+    public GameObject deathsmoke;
+    public GameObject ammoRackFlash;
+    public GameObject ammoRackFire;
+    public GameObject smoke;
+    [SyncVar(hook = nameof(deathVfxActivate))] public int deathVfxActivator;
+    [Header("utils")]
+    public cargoManager cargoManager;
+    public List<Sprite> deathSprites;
+    public List<AudioClip> deathAudios;
+    [SyncVar] public int dsprId = -1;
+    [SyncVar] public int daId = -1;
+    public AudioSource auso;
+    Button selfdestructBtn;
+    [Header("Movement Settings")]
+    [SyncVar(hook = nameof(OnWalkStateChanged))] public int mechWalkState;
+    public float maxSpeed = 8f; 
+    public float acceleration = 15f;  
+    public float deceleration = 20f;  
+    public bool canMove = true;
+    private Rigidbody2D rb;
+    private Vector2 currentVelocity;
+    Camera cam;
+    float targetSize;
+    float legsParentAngle;
+    Tween zoomTween;
+    [Header("camera zoom")]
+    public float zoomSensitivity = 3f; 
+    public float smoothTime = 0.25f;  
+    public float minSize = 3f;
+    public float maxSize = 12f; 
+    public bool deathscreenActivated = false;
+    bool deathVfxActivated = false;
+    public List<GameObject> images;
+    public Transform thisTransform;
+    [SerializeField] private Transform turret;
+
+    [Header("Turret Rotation")]
+    [SerializeField] private float turretRotationSpeed = 150f; 
+
+    [Header("Network")]
+    [SerializeField] private float sendThreshold = 2f;
+    [SerializeField] private float sendInterval = 0.1f; 
+
+    private float _nextSendTime;    
+
+    [SyncVar(hook = nameof(OnTurretAngleChanged))]
+    private float syncedAngle;
+
+    private float lastSentAngle;
+    private float targetNetworkAngle;
+    private Vector3 lastPosition;
+
+    Sequence apSeq;
+    // Ссылка на компонент Rigidbody2D башни
+    private Rigidbody2D turretRb;
+    void Awake()
+    {
+        globalDb = GameObject.Find("globalDB").GetComponent<globalDb>();
+        smallAMPoints = GetComponentsInChildren<Transform>(true).Where(t => t.name == "smallAM").Select(t => t.GetComponentInChildren<Transform>(true)).Where(sr => sr != null).ToList();
+        netAMPoints = GetComponentsInChildren<Transform>(true).Where(t => t.name == "netAM").Select(t => t.GetComponentInChildren<Transform>(true)).Where(sr => sr != null).ToList();
+
+    }
+    public override void OnStartServer()
+    {
+        base.OnStartServer();
+        syncedAngle = turret.localEulerAngles.z;
+    }
+    public override void OnStartLocalPlayer()
+    {
+        base.OnStartLocalPlayer();
+        cam = Camera.main;
+        targetSize = cam.orthographicSize;
+        nvd = GameObject.Find("nvd").GetComponent<Volume>();
+        images = GameObject.FindGameObjectsWithTag("dsimage").ToList();
+    }
+    public override void OnStartClient()
+    {
+        base.OnStartClient();
+
+        if (turretRb == null) turretRb = turret.GetComponent<Rigidbody2D>();
+        if (!isLocalPlayer)
+        {
+            turret.transform.localRotation = Quaternion.Euler(0, 0, syncedAngle);
+        }
+    }
+
+    private void Start()
+    {
+        if (isServer)
+        {
+            Invoke(nameof(applyArmorStats), 0.2f);   
+        }
+        if (isServer && isDummy == true)
+        {
+            applyModulesServer();
+        }
+        if (isClient)
+        {
+            Invoke(nameof(applyModuleDurUi), 0.3f);   
+        }
+        rb = GetComponent<Rigidbody2D>();
+        if (rb == null)
+        {
+            rb = gameObject.AddComponent<Rigidbody2D>();
+        }
+        if (turret != null)
+        {
+            turretRb = turret.GetComponent<Rigidbody2D>();
+        }
+        if (isLocalPlayer)
+        {
+            hullStateCam.targetTexture = rtSelf;
+            cam = Camera.main;
+            hotbar = GameObject.Find("hotbar").GetComponent<Transform>();
+            selfdestructBtn = GameObject.Find("canvas-escMenu").transform.Find("selfdestructBtn").GetComponent<Button>();
+            apGrid = GameObject.Find("armorPreviewGrid").GetComponent<Image>();
+            cargoManager = GameObject.Find("cargoWindow").GetComponent<cargoManager>();
+            cargoManager.mechStats = GetComponent<mechStats>();
+            selfdestructBtn.onClick.AddListener(()=>{CmdSelfDestruct(); openEscMenu();});
+            int targetLayer = LayerMask.NameToLayer("armorSelf");
+            armorLogic[] als = GetComponentsInChildren<armorLogic>();
+            foreach (armorLogic item in als)
+            {
+                item.gameObject.layer = targetLayer;
+            }
+            for (int i = 0; i < allModules.Count; i++) // modules apply
+            {
+                if (allModules[i] != null && allModules[i].isActiveModule == true)
+                {
+                    hotbarCell hotcell = Instantiate(hotbarCell, hotbar.transform).GetComponent<hotbarCell>();
+                    hotcell.mechStats = thisTransform.GetComponent<mechStats>();
+                    hotcell.itemDataHb = allModules[i];
+                    hotcell.hotkey = i + 1;
+                    hotcell.moduleNumberInList = i;
+                }
+            }
+            InvokeRepeating(nameof(CmdRegenModules), 5f, 5f);
+        }
+        if (!isLocalPlayer)
+        {
+            hullStateCam.targetTexture = rtOther;
+            hullStateCam.cullingMask = LayerMask.GetMask("UI", "armorOther");
+            hullStateCam.gameObject.SetActive(false);
+            int targetLayer = LayerMask.NameToLayer("armorOther");
+            armorLogic[] als = GetComponentsInChildren<armorLogic>();
+            foreach (armorLogic item in als)
+            {
+                item.gameObject.layer = targetLayer;
+            }
+        }
+        targetNetworkAngle = turret.localEulerAngles.z;
+        Invoke(nameof(collectAllChildMaterials), 2f);
+    }
+    void collectAllChildMaterials()
+    {
+        SpriteRenderer[] allChildSprites = GetComponentsInChildren<SpriteRenderer>(true);
+        foreach (SpriteRenderer item in allChildSprites)
+        {
+            if (item.sharedMaterial.name == "camoMat")
+            {
+                allChildMats.Add(item.material);
+            }
+        }
+        if (!isLocalPlayer && !isServer && camoIsOn == true) // toogle camo on join other
+        {
+            foreach (Material item in allChildMats)
+            {
+                item.DOFloat(1f, "_Fade", 1f);
+            }
+        }
+    }
+    [Command] void CmdRegenModules()
+    {
+        if (deathVfxActivator == 0)
+        {
+            if (commander != null && commanderDurability < commander.maxModuleDurability)
+            {
+                commanderDurability += moduleRegenAdd;
+                if (commanderDurability > commander.maxModuleDurability)
+                {
+                    commanderDurability = commander.maxModuleDurability;    
+                }
+            }
+            if (driver != null && driverDurability < driver.maxModuleDurability)
+            {
+                driverDurability += moduleRegenAdd;
+                if (driverDurability > driver.maxModuleDurability)
+                {
+                    driverDurability = driver.maxModuleDurability;    
+                }
+            }
+            if (engine != null && engineDurability < engine.maxModuleDurability)
+            {
+                engineDurability += moduleRegenAdd;
+                if (engineDurability > engine.maxModuleDurability)
+                {
+                    engineDurability = engine.maxModuleDurability;    
+                }
+            }
+            if (aimingDriveL != null && aimingDriveLDurability < aimingDriveL.maxModuleDurability)
+            {
+                aimingDriveLDurability += moduleRegenAdd;
+                if (aimingDriveLDurability > aimingDriveL.maxModuleDurability)
+                {
+                    aimingDriveLDurability = aimingDriveL.maxModuleDurability;    
+                }
+            }
+            if (aimingDriveR != null && aimingDriveRDurability < aimingDriveR.maxModuleDurability)
+            {
+                aimingDriveRDurability += moduleRegenAdd;
+                if (aimingDriveRDurability > aimingDriveR.maxModuleDurability)
+                {
+                    aimingDriveRDurability = aimingDriveR.maxModuleDurability;    
+                }
+            }
+            if (ammoStorageL != null && ammoStorageLDurability < ammoStorageL.maxModuleDurability)
+            {
+                ammoStorageLDurability += moduleRegenAdd;
+                if (ammoStorageLDurability > ammoStorageL.maxModuleDurability)
+                {
+                    ammoStorageLDurability = ammoStorageL.maxModuleDurability;    
+                }
+            }
+            if (ammoStorageR != null && ammoStorageRDurability < ammoStorageR.maxModuleDurability)
+            {
+                ammoStorageRDurability += moduleRegenAdd;
+                if (ammoStorageRDurability > ammoStorageR.maxModuleDurability)
+                {
+                    ammoStorageRDurability = ammoStorageR.maxModuleDurability;    
+                }
+            }
+        }
+    }
+    public void applyModulesServer()
+    {
+        for (int i = 0; i < dummyModules.Count; i++)
+        {
+            if (dummyModules[i] != -1 && globalDb.allItems[dummyModules[i]].isModule == true)
+            {
+                allModules[i] = globalDb.allItems[dummyModules[i]];
+            }
+        }
+        for (int i = 0; i < allModules.Count; i++)
+        {
+            if (allModules[i] != null && allModules[i].isModule == true && allModules[i].isSmallAM == true)
+            {
+                foreach (Transform item in smallAMPoints)
+                {
+                    Instantiate(allModules[i].moduleGameobject, item);
+                }
+            }
+        }
+        for (int i = 0; i < allModules.Count; i++)
+        {
+            if (allModules[i] != null && allModules[i].isModule == true && allModules[i].isNetAM == true)
+            {
+                foreach (Transform item in netAMPoints)
+                {
+                    Instantiate(allModules[i].moduleGameobject, item);
+                }
+            }
+        }
+    }
+    public void applyModules(int count, int modId)
+    {
+        if (count == 0)
+        {
+            module1id = modId;
+        }
+        if (count == 1)
+        {
+            module2id = modId;
+        }
+        if (count == 2)
+        {
+            module3id = modId;
+        }
+        if (count == 3)
+        {
+            module4id = modId;
+        }
+    }
+    void mod1idApplied(int oldi, int newi)
+    {
+        allModules[0] = globalDb.allItems[newi];
+        if (isClientOnly && allModules[0] != null && allModules[0].isSmallAM == true)
+        {
+            foreach (Transform item in smallAMPoints)
+            {
+                Instantiate(allModules[0].moduleGameobject, item);
+            }
+        }
+        if (isClientOnly && allModules[0] != null && allModules[0].isNetAM == true)
+        {
+            foreach (Transform item in netAMPoints)
+            {
+                Instantiate(allModules[0].moduleGameobject, item);
+            }
+        }
+    }
+    void mod2idApplied(int oldi, int newi)
+    {
+        allModules[1] = globalDb.allItems[newi];
+        if (isClientOnly && allModules[1] != null && allModules[1].isSmallAM == true)
+        {
+            foreach (Transform item in smallAMPoints)
+            {
+                Instantiate(allModules[1].moduleGameobject, item);
+            }
+        }
+        if (isClientOnly && allModules[1] != null && allModules[1].isNetAM == true)
+        {
+            foreach (Transform item in netAMPoints)
+            {
+                Instantiate(allModules[1].moduleGameobject, item);
+            }
+        }
+    }
+    void mod3idApplied(int oldi, int newi)
+    {
+        allModules[2] = globalDb.allItems[newi];
+        if (isClientOnly && allModules[2] != null && allModules[2].isSmallAM == true)
+        {
+            foreach (Transform item in smallAMPoints)
+            {
+                Instantiate(allModules[2].moduleGameobject, item);
+            }
+        }
+        if (isClientOnly && allModules[2] != null && allModules[2].isNetAM == true)
+        {
+            foreach (Transform item in netAMPoints)
+            {
+                Instantiate(allModules[2].moduleGameobject, item);
+            }
+        }
+    }
+    void mod4idApplied(int oldi, int newi)
+    {
+        allModules[3] = globalDb.allItems[newi];
+        if (isClientOnly && allModules[3] != null && allModules[3].isSmallAM == true)
+        {
+            foreach (Transform item in smallAMPoints)
+            {
+                Instantiate(allModules[3].moduleGameobject, item);
+            }
+        }
+        if (isClientOnly && allModules[3] != null && allModules[3].isNetAM == true)
+        {
+            foreach (Transform item in netAMPoints)
+            {
+                Instantiate(allModules[3].moduleGameobject, item);
+            }
+        }
+    }
+    public void applySubsystems(int count, int ssId)
+    {
+        if (count == 0)
+        {
+            subsystem1id = ssId;
+        }
+        if (count == 1)
+        {
+            subsystem2id = ssId;
+        }
+        if (count == 2)
+        {
+            subsystem3id = ssId;
+        }
+        if (count == 3)
+        {
+            subsystem4id = ssId;
+        }
+        if (count == 4)
+        {
+            subsystem5id = ssId;
+        }
+    }
+    void ss1idApplied(int oldi, int newi)
+    {
+        if (isLocalPlayer)
+        {
+            allSubsystems[0] = globalDb.allItems[newi];
+            CmdStatsAdd(newi);
+        }
+    }
+    void ss2idApplied(int oldi, int newi)
+    {
+        if (isLocalPlayer)
+        {
+            allSubsystems[1] = globalDb.allItems[newi];
+            CmdStatsAdd(newi);
+        }
+    }
+    void ss3idApplied(int oldi, int newi)
+    {
+        if (isLocalPlayer)
+        {
+            allSubsystems[2] = globalDb.allItems[newi];
+            CmdStatsAdd(newi);
+        }
+    }
+    void ss4idApplied(int oldi, int newi)
+    {
+        if (isLocalPlayer)
+        {
+            allSubsystems[3] = globalDb.allItems[newi];
+            CmdStatsAdd(newi);
+        }
+    }
+    void ss5idApplied(int oldi, int newi)
+    {
+        if (isLocalPlayer)
+        {
+            allSubsystems[4] = globalDb.allItems[newi];
+            CmdStatsAdd(newi);
+        }
+    }
+    [Command(requiresAuthority = false)] void CmdStatsAdd(int ssid)
+    {
+        moduleDurabilityAdd += globalDb.allItems[ssid].moduleDurabilityIncrease;
+        maxSpeedAdd += globalDb.allItems[ssid].maxSpeedIncrease;
+        moduleRegenAdd += globalDb.allItems[ssid].moduleRegenIncrease;
+        reloadSpeedAdd -= globalDb.allItems[ssid].reloadSpeedIncrease;
+        ammoCapacityAdd += globalDb.allItems[ssid].ammoCapacityIncrease;
+        turretRotationSpeedAdd += globalDb.allItems[ssid].turretRotationSpeedIncrease;
+    }
+    public void activeModulesLogic(int module)
+    {
+        if (allModules.Count > 0)
+        {
+            if (allModules[module].moduleLogicId == 0 && allModules[module].isActiveModule == true) // nvd
+            {
+                nvdIsOn = !nvdIsOn;
+                nvd.enabled = nvdIsOn;
+            }
+            if (allModules[module].moduleLogicId == 1 && allModules[module].isActiveModule == true) // optical camo
+            {
+                CmdToogleOpticalCamo(!camoIsOn);
+            }
+        }
+    }
+    public void OnCamoToogled(bool oldb, bool newb)
+    {
+        if (newb == true)
+        {
+            if (isClient)
+            {
+                foreach (Material item in allChildMats)
+                {
+                    item.DOFloat(1f, "_Fade", 1f);
+                }
+            }
+        }
+        if (newb == false)
+        {
+            if (isClient)
+            {
+                foreach (Material item in allChildMats)
+                {
+                    item.DOFloat(0f, "_Fade", 1f);
+                }
+            }
+        }
+    }
+    [Command] public void CmdToogleOpticalCamo(bool state)
+    {
+        camoIsOn = state;
+    }
+    [Command] public void CmdToogleLights()
+    {
+        lightsOn = !lightsOn;
+    }
+    void OnLightsToogle(bool oldb, bool newb)
+    {
+        if (allLights.Count != 0)
+        {
+            foreach (GameObject item in allLights)
+            {
+                item.SetActive(newb);
+            }
+        }
+    }
+    void applyModuleDurUi()
+    {
+        if (commander != null)
+        {
+            commander.maxModuleDurability = commanderDurability;
+        }
+        if (driver != null)
+        {
+            driver.maxModuleDurability = driverDurability;
+        }
+        if (engine != null)
+        {
+            engine.maxModuleDurability = engineDurability;
+        }
+        if (aimingDriveL != null)
+        {
+            aimingDriveL.maxModuleDurability = aimingDriveLDurability;
+        }
+        if (aimingDriveR != null)
+        {
+            aimingDriveR.maxModuleDurability = aimingDriveRDurability;
+        }
+        if (ammoStorageL != null)
+        {
+            ammoStorageL.maxModuleDurability = ammoStorageLDurability;
+        }
+        if (ammoStorageR != null)
+        {
+            ammoStorageR.maxModuleDurability = ammoStorageRDurability;
+        }
+    }
+    public void applyArmorStats()
+    {
+        if (commander != null)
+        {
+            commander.maxModuleDurability *= moduleDurabilityAdd;
+            commanderDurability = commander.maxModuleDurability;
+        }
+        if (driver != null)
+        {
+            driver.maxModuleDurability *= moduleDurabilityAdd;
+            driverDurability = driver.maxModuleDurability;
+        }
+        if (engine != null)
+        {
+            engine.maxModuleDurability *= moduleDurabilityAdd;
+            engineDurability = engine.maxModuleDurability;
+        }
+        if (aimingDriveL != null)
+        {
+            aimingDriveL.maxModuleDurability *= moduleDurabilityAdd;
+            aimingDriveLDurability = aimingDriveL.maxModuleDurability;
+        }
+        if (aimingDriveR != null)
+        {
+            aimingDriveR.maxModuleDurability *= moduleDurabilityAdd;
+            aimingDriveRDurability = aimingDriveR.maxModuleDurability;
+        }
+        if (ammoStorageL != null)
+        {
+            ammoStorageL.maxModuleDurability *= moduleDurabilityAdd;
+            ammoStorageLDurability = ammoStorageL.maxModuleDurability;
+        }
+        if (ammoStorageR != null)
+        {
+            ammoStorageR.maxModuleDurability *= moduleDurabilityAdd;
+            ammoStorageRDurability = ammoStorageR.maxModuleDurability;
+        }
+    }
+    void APgridBlink()
+    {
+        apSeq.Kill();
+        apSeq = DOTween.Sequence().AppendCallback(() =>
+        {
+            apGrid.color = Color.red;
+        }).AppendInterval(0.3f).AppendCallback(() =>
+        {
+            apGrid.color = Color.green;
+        }).AppendInterval(0.3f).SetEase(Ease.Linear).SetLoops(3);
+    }
+    void OnDriverDurabilityChanged(float oldf, float newf)
+    {
+        driver.moduleDurability = newf;
+        SpriteRenderer armorSprite = driver.gameObject.GetComponent<SpriteRenderer>();
+        if (isLocalPlayer)
+        {
+            float hpPercentage = newf / driver.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (newf < oldf)
+            {
+                APgridBlink();
+            }
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = lowHpColor;
+                Transform notifier = GameObject.Find("brokenModulesNotifier").GetComponent<Transform>();
+                TextMeshProUGUI stateText = Instantiate(armorStateNotifier, notifier).gameObject.GetComponent<TextMeshProUGUI>();
+                driverStateNotifierInstance = stateText.gameObject;
+                stateText.text = "DRIVER";
+            }
+            if (oldf == 0 && newf > 0 && driverStateNotifierInstance != null)
+            {
+                Destroy(driverStateNotifierInstance.gameObject);
+            }
+        }
+        if (!isLocalPlayer)
+        {
+            float hpPercentage = newf / driver.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = Color.red;
+            }
+        }
+    }
+    void OnCommanderDurabilityChanged(float oldf, float newf)
+    {
+        commander.moduleDurability = newf;
+        SpriteRenderer armorSprite = commander.gameObject.GetComponent<SpriteRenderer>();
+        if (isLocalPlayer)
+        {
+            float hpPercentage = newf / commander.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (newf < oldf)
+            {
+                APgridBlink();
+            }
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = lowHpColor;
+                Transform notifier = GameObject.Find("brokenModulesNotifier").GetComponent<Transform>();
+                TextMeshProUGUI stateText = Instantiate(armorStateNotifier, notifier).gameObject.GetComponent<TextMeshProUGUI>();
+                commanderStateNotifierInstance = stateText.gameObject;
+                stateText.text = "COMMANDER";
+            }
+            if (oldf == 0 && newf > 0 && commanderStateNotifierInstance != null)
+            {
+                Destroy(commanderStateNotifierInstance.gameObject);
+            }
+        }
+        if (!isLocalPlayer)
+        {
+            float hpPercentage = newf / commander.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = Color.red;
+            }
+        }
+    }
+    void OnEngineDurabilityChanged(float oldf, float newf)
+    {
+        engine.moduleDurability = newf;
+        SpriteRenderer armorSprite = engine.gameObject.GetComponent<SpriteRenderer>();
+        if (isLocalPlayer)
+        {
+            float hpPercentage = newf / engine.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (newf < oldf)
+            {
+                APgridBlink();
+            }
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = lowHpColor;
+                Transform notifier = GameObject.Find("brokenModulesNotifier").GetComponent<Transform>();
+                TextMeshProUGUI stateText = Instantiate(armorStateNotifier, notifier).gameObject.GetComponent<TextMeshProUGUI>();
+                engineStateNotifierInstance = stateText.gameObject;
+                stateText.text = "ENGINE";
+            }
+            if (oldf == 0 && newf > 0 && engineStateNotifierInstance != null)
+            {
+                Destroy(engineStateNotifierInstance.gameObject);
+            }
+        }
+        if (!isLocalPlayer)
+        {
+            float hpPercentage = newf / engine.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = Color.red;
+            }
+        }
+    }
+    void OnAimingDriveLDurabilityChanged(float oldf, float newf)
+    {
+        aimingDriveL.moduleDurability = newf;
+        SpriteRenderer armorSprite = aimingDriveL.gameObject.GetComponent<SpriteRenderer>();
+        if (isLocalPlayer)
+        {
+            float hpPercentage = newf / aimingDriveL.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (newf < oldf)
+            {
+                APgridBlink();
+            }
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = lowHpColor;
+                Transform notifier = GameObject.Find("brokenModulesNotifier").GetComponent<Transform>();
+                TextMeshProUGUI stateText = Instantiate(armorStateNotifier, notifier).gameObject.GetComponent<TextMeshProUGUI>();
+                aimingDriveLStateNotifierInstance = stateText.gameObject;
+                stateText.text = "AIMING DRIVE L";
+            }
+            if (oldf == 0 && newf > 0 && aimingDriveLStateNotifierInstance != null)
+            {
+                Destroy(aimingDriveLStateNotifierInstance.gameObject);
+            }
+        }
+        if (!isLocalPlayer)
+        {
+            float hpPercentage = newf / aimingDriveL.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = Color.red;
+            }
+        }
+    }
+    void OnAimingDriveRDurabilityChanged(float oldf, float newf)
+    {
+        aimingDriveR.moduleDurability = newf;
+        SpriteRenderer armorSprite = aimingDriveR.gameObject.GetComponent<SpriteRenderer>();
+        if (isLocalPlayer)
+        {
+            float hpPercentage = newf / aimingDriveR.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (newf < oldf)
+            {
+                APgridBlink();
+            }
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = lowHpColor;
+                Transform notifier = GameObject.Find("brokenModulesNotifier").GetComponent<Transform>();
+                TextMeshProUGUI stateText = Instantiate(armorStateNotifier, notifier).gameObject.GetComponent<TextMeshProUGUI>();
+                aimingDriveRStateNotifierInstance = stateText.gameObject;
+                stateText.text = "AIMING DRIVE R";
+            }
+            if (oldf == 0 && newf > 0 && aimingDriveRStateNotifierInstance != null)
+            {
+                Destroy(aimingDriveRStateNotifierInstance.gameObject);
+            }
+        }
+        if (!isLocalPlayer)
+        {
+            float hpPercentage = newf / aimingDriveR.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = Color.red;
+            }
+        }
+    }
+    void OnAmmoStorageLDurabilityChanged(float oldf, float newf)
+    {
+        ammoStorageL.moduleDurability = newf;
+        if (isClient && ammoLExploded == false && ammoStorageL.moduleDurability <= 0)
+        {
+            ammoLExploded = true;
+            ammoStorageL.ammoAmount = 0;
+            GameObject arfl = Instantiate(ammoRackFlash, ammoStorageL.gameObject.transform);
+            GameObject arfr = Instantiate(ammoRackFire, ammoStorageL.gameObject.transform);
+            GameObject smk = Instantiate(smoke, ammoStorageL.gameObject.transform);
+            Destroy(arfl, 0.05f);
+            Destroy(arfr, 10f);
+            Destroy(smk, 10f);
+        }
+        SpriteRenderer armorSprite = ammoStorageL.gameObject.GetComponent<SpriteRenderer>();
+        if (isLocalPlayer)
+        {
+            float hpPercentage = newf / ammoStorageL.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (newf < oldf)
+            {
+                APgridBlink();
+            }
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = lowHpColor;
+                Transform notifier = GameObject.Find("brokenModulesNotifier").GetComponent<Transform>();
+                TextMeshProUGUI stateText = Instantiate(armorStateNotifier, notifier).gameObject.GetComponent<TextMeshProUGUI>();
+                ammoStorageLStateNotifierInstance = stateText.gameObject;
+                stateText.text = "AMMO STORAGE L";
+            }
+            if (oldf == 0 && newf > 0 && ammoStorageLStateNotifierInstance != null)
+            {
+                Destroy(ammoStorageLStateNotifierInstance.gameObject);
+            }
+        }
+        if (!isLocalPlayer)
+        {
+            float hpPercentage = newf / ammoStorageL.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = Color.red;
+            }
+        }
+    }
+    void OnAmmoStorageRDurabilityChanged(float oldf, float newf)
+    {
+        ammoStorageR.moduleDurability = newf;
+        if (isClient && ammoRExploded == false && ammoStorageR.moduleDurability <= 0)
+        {
+            ammoRExploded = true;
+            ammoStorageR.ammoAmount = 0;
+            GameObject arfl = Instantiate(ammoRackFlash, ammoStorageR.gameObject.transform);
+            GameObject arfr = Instantiate(ammoRackFire, ammoStorageR.gameObject.transform);
+            GameObject smk = Instantiate(smoke, ammoStorageR.gameObject.transform);
+            Destroy(arfl, 0.05f);
+            Destroy(arfr, 10f);
+            Destroy(smk, 10f);
+        }
+        SpriteRenderer armorSprite = ammoStorageR.gameObject.GetComponent<SpriteRenderer>();
+        if (isLocalPlayer)
+        {
+            float hpPercentage = newf / ammoStorageR.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (newf < oldf)
+            {
+                APgridBlink();
+            }
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = lowHpColor;
+                Transform notifier = GameObject.Find("brokenModulesNotifier").GetComponent<Transform>();
+                TextMeshProUGUI stateText = Instantiate(armorStateNotifier, notifier).gameObject.GetComponent<TextMeshProUGUI>();
+                ammoStorageRStateNotifierInstance = stateText.gameObject;
+                stateText.text = "AMMO STORAGE R";
+            }
+            if (oldf == 0 && newf > 0 && ammoStorageRStateNotifierInstance != null)
+            {
+                Destroy(ammoStorageRStateNotifierInstance.gameObject);
+            }
+        }
+        if (!isLocalPlayer)
+        {
+            float hpPercentage = newf / ammoStorageR.maxModuleDurability;
+            hpPercentage = Mathf.Clamp01(hpPercentage);
+            if (hpPercentage == 1)
+            {
+                armorSprite.color = fullHpColor;
+            }
+            if (hpPercentage < 1 && hpPercentage > 0)
+            {
+                Color tcolor = Color.Lerp(lowHpColor, hitHpColor, hpPercentage);
+                armorSprite.color = tcolor;
+            }
+            if (newf <= 0)
+            {
+                armorSprite.color = Color.red;
+            }
+        }
+    }
+    public void crewStateCheck()
+    {
+        // auso.PlayOneShot(deathAudio);
+        CanvasGroup ds = GameObject.FindGameObjectWithTag("deathscreen").GetComponent<CanvasGroup>();
+        GameObject dsBtn = ds.transform.Find("deathscreenBtn").gameObject;
+        UnityEngine.UI.Button dbtn = dsBtn.GetComponent<UnityEngine.UI.Button>();
+        dbtn.onClick.AddListener(() =>
+        {
+            resetUi();
+            CmdReplaceDeadChar();
+        });
+        TextMeshProUGUI dt = ds.transform.Find("destroyedText").GetComponent<TextMeshProUGUI>();
+        if (!string.IsNullOrWhiteSpace(lastAttackerName))
+        {
+            dt.text = "Destroyed by " + lastAttackerName;   
+        }
+        else
+        {
+            dt.text = "self-destructed"; 
+        }
+        DOTween.Sequence().AppendCallback(()=>{
+            ds.DOFade(1f, 0.1f); 
+            ds.blocksRaycasts = true;
+            foreach (GameObject item in images)
+            {
+                UnityEngine.UI.Image img = item.GetComponent<UnityEngine.UI.Image>();
+                img.sprite = deathSprites[dsprId];
+            }
+        }).AppendInterval(2f).AppendCallback(() =>
+        {
+            dsBtn.SetActive(true);
+        });
+    }
+    void resetUi()
+    {
+        Transform notifier = GameObject.Find("brokenModulesNotifier").GetComponent<Transform>();
+        Transform weapUiLayout = GameObject.Find("weapUiPanelLayout").GetComponent<Transform>();
+        nvd.enabled = false;
+        foreach (Transform item in notifier.transform)
+        {
+            Destroy(item.gameObject);
+        }
+        foreach (Transform item in weapUiLayout)
+        {
+            Destroy(item.gameObject);
+        }
+        foreach (Transform item in hotbar.transform)
+        {
+            Destroy(item.gameObject);
+        }
+    }
+    [Command]void CmdActivateVfx()
+    {
+        deathVfxActivator++;
+    }
+    public void deathVfxActivate(int ol, int ne)
+    {
+        if (isClient)
+        {
+            GameObject dfl = Instantiate(deathFlash, thisTransform);
+            Instantiate(deathFire, thisTransform);
+            Instantiate(deathsmoke, thisTransform);
+            Destroy(dfl, 0.05f);
+        }
+    }
+    [Command]
+    public void CmdNotifyKiller(NetworkIdentity killerIdentity, string victimName)
+    {
+        if (killerIdentity == null) return;
+        NetworkConnectionToClient killerConn = killerIdentity.connectionToClient;
+
+        if (killerConn != null)
+        {
+            mechStats pmc = killerIdentity.GetComponent<mechStats>();
+            
+            if (pmc != null)
+            {
+                pmc.TargetNotifyKiller(killerConn, victimName);
+            }
+        }
+    }
+    [TargetRpc]
+    public void TargetNotifyKiller(NetworkConnection killerconn, string vicname)
+    {
+        killNotifierPos = GameObject.Find("killNotifierPosition").GetComponent<Transform>();
+        
+        if (killNotifierPos != null)
+        {
+            GameObject kn = Instantiate(killNotifier, killNotifierPos);
+            TextMeshProUGUI knt = kn.transform.Find("eliminationText").GetComponent<TextMeshProUGUI>();
+            knt.text = "Eliminated " + vicname;
+        }
+    }
+    public void showVictimArmorCam(NetworkIdentity victim, string vapsstate)
+    {
+        if (isClient)
+        {
+            if (isOwned)
+            {
+                CanvasGroup cg = GameObject.Find("victimAP").GetComponent<CanvasGroup>();
+                TextMeshProUGUI textvaps = cg.gameObject.transform.Find("victimAPState").GetComponent<TextMeshProUGUI>();
+                killcamSeq.Kill();
+                if (previousVicCam != null)
+                {
+                    previousVicCam.SetActive(false);
+                }
+                killcamSeq = DOTween.Sequence().AppendCallback(() =>
+                {
+                    cg.DOFade(1f, 0.1f);
+                    textvaps.text = vapsstate;
+                    mechStats victimms = victim.gameObject.GetComponentInChildren<mechStats>();
+                    GameObject victimCam = victimms.hullStateCam.gameObject;
+                    previousVicCam = victimCam;
+                    victimCam.SetActive(true);
+                }).AppendInterval(3f).OnComplete(() =>
+                {
+                    cg.DOFade(0f, 0.1f);
+                });
+            }
+        }
+    }
+    [Command] void CmdSelfDestruct()
+    {
+        commanderDurability = 0;
+        driverDurability = 0;
+    }
+    [Command] void CmdReplaceDeadChar()
+    {
+        CustomNetworkManager myManager = NetworkManager.singleton as CustomNetworkManager;
+        NetworkConnectionToClient con = connectionToClient;
+        GameObject plapr = Instantiate(myManager.playerPrefab);
+        NetworkServer.ReplacePlayerForConnection(con, plapr, ReplacePlayerOptions.Destroy);
+    }
+    void OnWalkStateChanged(int oldi, int newi)
+    {
+        if (newi == 1)
+        {
+            animator.SetFloat("walkspeed", maxSpeed * 0.25f);
+            
+        }
+        if (newi == 0)
+        {
+            animator.SetFloat("walkspeed", 0);
+        }
+    }
+    void openEscMenu()
+    {
+        escMenuOpened = !escMenuOpened;
+        CanvasGroup escmenu = GameObject.Find("canvas-escMenu").GetComponent<CanvasGroup>();
+        if (escMenuOpened == true)
+        {
+            controlsEnabled = false;
+            escmenu.DOFade(1f, 0f);
+            escmenu.blocksRaycasts = true;
+            
+        }
+        if (escMenuOpened == false)
+        {
+            controlsEnabled = true;
+            escmenu.DOFade(0f, 0f);
+            escmenu.blocksRaycasts = false;
+        }
+    }
+    [Command] public void CmdSwitchWalkState(int state)
+    {
+        mechWalkState = state;
+    }
+    void destroyDummy()
+    {
+        NetworkServer.Destroy(thisTransform.gameObject);
+    }
+    void Update()
+    {
+        if (isServer && isDummy == true && driverDurability <= 0 && commanderDurability <= 0 && dummyRespawned == false)
+        {
+            dummyRespawned = true;
+            deathVfxActivator++;
+            CustomNetworkManager myManager = NetworkManager.singleton as CustomNetworkManager;
+            myManager.StartCoroutine(myManager.respawnDummy(hullId, thisTransform.position, dummyModules));
+            Invoke(nameof(destroyDummy), 2f);
+        }
+        if (isLocalPlayer)
+        {
+            float scrollInput = Input.GetAxis("Mouse ScrollWheel");
+            if (Mathf.Abs(scrollInput) > 0.01f && controlsEnabled == true)
+            {
+                targetSize -= scrollInput * zoomSensitivity;
+                targetSize = Mathf.Clamp(targetSize, minSize, maxSize);
+                zoomTween?.Kill();
+                zoomTween = cam.DOOrthoSize(targetSize, smoothTime)
+                            .SetEase(Ease.OutCubic);
+            }
+            if (Input.GetKeyDown(KeyCode.Q))
+            {
+                CmdToogleLights();
+            }
+            if (Input.GetKeyDown(KeyCode.Tab) && deathscreenActivated == false)
+            {
+                cargoManager.openCargo(controlsEnabled);
+            }
+            if (Input.GetKeyDown(KeyCode.Escape) && deathscreenActivated == false)
+            {
+                dsprId = 2;
+                openEscMenu();
+                CmdSwitchWalkState(0);
+            }
+            if (cam != null)
+            {
+                cam.transform.position = new Vector3(this.gameObject.transform.position.x, this.gameObject.transform.position.y, cam.transform.position.z);
+            }
+        }
+    }
+    private void FixedUpdate()
+    {
+        if (isLocalPlayer)
+        {
+            if (driver.moduleDurability <= 0 && commander.moduleDurability <= 0 && deathscreenActivated == false)
+            {
+                deathscreenActivated = true;
+                CmdActivateVfx();
+                if (lastAttacker != null)
+                {
+                    CmdNotifyKiller(lastAttacker, nickname);
+                    if (lastAttacker.TryGetComponent(out mechStats pma))
+                    {
+                        lastAttackerName = pma.nickname;
+                    }
+                }
+                crewStateCheck();
+            }
+        }
+        if (commander != null && commander.moduleDurability > 0 && controlsEnabled == true)
+        {
+            if (isLocalPlayer)
+            {
+                RotateLocalTurret();
+                if (driver.moduleDurability > 0 && engine.moduleDurability > 0 && canMove == true)
+                {
+                    float moveX = Input.GetAxisRaw("Horizontal");
+                    float moveY = Input.GetAxisRaw("Vertical");
+                    Vector2 targetInput = new Vector2(moveX, moveY).normalized;
+                    Vector2 targetVelocity = targetInput * maxSpeed * maxSpeedAdd;
+                    float currentRate = (targetInput.magnitude > 0) ? acceleration * maxSpeedAdd : deceleration;
+                    currentVelocity = Vector2.MoveTowards(rb.velocity, targetVelocity, currentRate * Time.fixedDeltaTime);
+                    if (moveX != 0 || moveY != 0)
+                    {
+                        CmdSwitchWalkState(1);
+                    }
+                    else
+                    {
+                        CmdSwitchWalkState(0);
+                    }
+                    rb.velocity = currentVelocity;
+                }
+            }
+            else
+            {
+                RotateRemoteTurret();
+            }
+        }
+        Vector2 currentMovementDirection = Vector2.zero;
+
+        if (isLocalPlayer)
+        {
+            // Для себя используем честную скорость Rigidbody2D
+            currentMovementDirection = rb.velocity;
+        }
+        else
+        {
+            // Для чужих игроков вычисляем виртуальную скорость (смещение за физический кадр)
+            // Деление на Time.fixedDeltaTime переводит дельту позиции в честный вектор скорости
+            currentMovementDirection = (transform.position - lastPosition) / Time.fixedDeltaTime;
+            
+            // Запоминаем текущую позицию чужого игрока для следующего кадра
+            lastPosition = transform.position;
+        }
+
+        // Используем порог 0.1f, чтобы избежать микро-дерганий при сетевом сглаживании
+        if (currentMovementDirection.sqrMagnitude > 0.1f)
+        {
+            legsParentAngle = Mathf.Atan2(currentMovementDirection.y, currentMovementDirection.x) * Mathf.Rad2Deg;
+            legsParentAngle -= 90f; // Ваша коррекция угла
+            
+            Quaternion targetRotation = Quaternion.Euler(0, 0, legsParentAngle);
+            
+            // ВАЖНО: строго Time.fixedDeltaTime внутри FixedUpdate
+            legsParent.rotation = Quaternion.RotateTowards(
+                legsParent.rotation, 
+                targetRotation, 
+                200 * Time.fixedDeltaTime
+            );
+        }
+
+    }
+
+    private void RotateLocalTurret()
+    {
+        if (!Application.isFocused)
+            return;
+
+        if (cam == null)
+            cam = Camera.main;
+
+        Vector3 mousePosition = cam.ScreenToWorldPoint(Input.mousePosition);
+        mousePosition.z = 0;
+
+        Vector2 direction = mousePosition - turret.position;
+        float targetAngle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
+        targetAngle -= 90f;
+        float currentAngle = turretRb != null ? turretRb.rotation : turret.localEulerAngles.z;
+        float newAngle = Mathf.MoveTowardsAngle(
+            currentAngle,
+            targetAngle,
+            turretRotationSpeed * turretRotationSpeedAdd * Time.fixedDeltaTime
+        );
+        if (turretRb != null)
+        {
+            turretRb.MoveRotation(newAngle);
+        }
+        else
+        {
+            turret.localRotation = Quaternion.Euler(0f, 0f, newAngle);
+        }
+        if (Time.time >= _nextSendTime && Mathf.Abs(Mathf.DeltaAngle(lastSentAngle, targetAngle)) >= sendThreshold)
+        {
+            _nextSendTime = Time.time + sendInterval;
+            lastSentAngle = targetAngle;
+            CmdSetTurretRotation(targetAngle);
+        }
+    }
+
+    private void RotateRemoteTurret()
+    {
+        float currentAngle = turretRb != null ? turretRb.rotation : turret.localEulerAngles.z;
+
+        float newAngle = Mathf.MoveTowardsAngle(
+            currentAngle,
+            targetNetworkAngle,
+            turretRotationSpeed * turretRotationSpeedAdd * Time.fixedDeltaTime
+        );
+
+        if (turretRb != null)
+        {
+            turretRb.MoveRotation(newAngle);
+        }
+        else
+        {
+            turret.localRotation = Quaternion.Euler(0f, 0f, newAngle);
+        }
+    }
+
+    [Command(requiresAuthority = true)]
+    private void CmdSetTurretRotation(float angle)
+    {
+        syncedAngle = angle;
+        targetNetworkAngle = angle;
+    }
+
+    private void OnTurretAngleChanged(float oldAngle, float newAngle)
+    {
+        if (isLocalPlayer)
+            return;
+
+        targetNetworkAngle = newAngle;
+    }
+}
