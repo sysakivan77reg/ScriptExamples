@@ -1,0 +1,536 @@
+using System.Collections.Generic;
+using Mirror;
+using TMPro;
+using UnityEngine;
+using DG.Tweening;
+using System.Collections;
+using System.Linq;
+using Unity.VisualScripting;
+using UnityEngine.U2D;
+using UnityEngine.Rendering.Universal;
+
+public class GunController : NetworkBehaviour
+{
+    [SyncVar] public bool isFiring = false;
+    public GameObject aimEndpoint;
+    GameObject aimInstance;
+    SpriteRenderer aimSr;
+    public LineRenderer lineRenderer;
+    public bool isLeftWeapon = false;
+    public float ammoMagMax;
+    public float ammoTotal;
+    public float ammoMagCurr;
+    [SyncVar]public bool reloadCompleted = true;
+    [SyncVar(hook = nameof(OnWeaponFired))] public byte weapshot;
+    public float cooldownWeap;
+    public float cooldownWeapClient;
+    public mechStats mechStats;
+    public armorLogic aimingDrive;
+    public armorLogic ammoStorage;
+    [Header("Limits")]
+    [SerializeField] private float minAngle = -30f;
+    [SerializeField] private float maxAngle = 30f;
+
+    [Header("Rotation")]
+    [SerializeField] private float rotationSpeed = 300f;
+
+    [Header("Network")]
+    [SerializeField] private float sendThreshold = 2f;
+    [SerializeField] private float sendInterval = 0.1f; // Максимум 10 пакетов в секунду
+    private float _nextSendTime;
+    [SyncVar(hook = nameof(OnAngleChanged))]
+    public float syncedAngle;
+    public Transform muzzle;
+    private float targetNetworkAngle;
+    private float lastSentAngle;
+
+    private Camera cam;
+    private Transform turret;
+    public Transform thisTransform;
+    //
+    [Header("weapon stats")]
+    public GameObject spawnedshell;
+    public WeaponData weaponData;
+    public GameObject weapInstance;
+    public List<ParticleSystem> weapPsInstance;
+    public List<GameObject> weapMuzFlashInstance;
+    public List<Transform> allMuzzles;
+    public List<Transform> allShootPoints;
+    public int spnum = 0;
+    public int muznum = 0;
+    [SyncVar(hook = nameof(OnWeapIdChanged))] public int weapIdApplied;
+    // [SyncVar(hook = nameof(OnWeaponFired))] public int isFired;
+    bool fired = false;
+    [SyncVar] public Vector3 raycastTargetPoint;
+    // [SyncVar(hook = nameof(OnWeaponFired))] public int isFired;
+    GameObject weapUiPanelInstance;
+    CustomNetworkManager customNetworkManager;
+    float raycastInterval = 0.1f;
+    float raycastTime = 0f;
+    bool testgunApplied = false;
+    GunController thisgc;
+    TextMeshProUGUI wrsl;
+    TextMeshProUGUI wrc;
+    TextMeshProUGUI was;
+    private float _lastTenths = -1;
+    private float _lastAmmo = -1;
+    WaitForSeconds flashwait = new WaitForSeconds(0.05f);
+    float[] spreadTable;
+    Tween rldTween;
+    void Awake()
+    {
+        
+    }
+    //
+    public override void OnStartClient()
+    {
+        base.OnStartClient();
+
+        targetNetworkAngle = syncedAngle;
+
+        if (!isLocalPlayer)
+        {
+            transform.localRotation = Quaternion.Euler(0, 0, syncedAngle);
+        }
+    }
+
+    private void Start()
+    {
+        if (spreadTable == null && weaponData != null)
+        {
+            spreadTable = new float[256];
+            var rng = new System.Random(12345); // Фиксированный сид = одинаковые числа у всех!
+            for (int i = 0; i < 256; i++)
+            {
+                // Значения от -1.0f до 1.0f
+                spreadTable[i] = (float)(rng.NextDouble() * 2.0 - 1.0) * weaponData.spreadDegrees;
+            }
+        }
+        cooldownWeap = 0;
+        thisgc = this.gameObject.GetComponent<GunController>();
+        if (weaponData != null)
+        {
+            rotationSpeed = weaponData.rotationSpeed;
+        }
+        turret = transform.parent;
+        if (isServer && weaponData != null)
+        {
+            ammoMagMax = weaponData.ammoMag;
+            ammoMagCurr = ammoMagMax;
+            ammoTotal = weaponData.maxAmmo * ammoStorage.ammoMultiplier;
+            weapInstance = Instantiate(weaponData.weaponGameobject, thisTransform);
+            allMuzzles = weapInstance.transform.Cast<Transform>().Where(x => x.name == "muzzle").Select(t => t.gameObject.transform).ToList();
+            allShootPoints = weapInstance.transform.Cast<Transform>().Where(x => x.name == "sp").Select(t => t.gameObject.transform).ToList();
+        }
+        if (isLocalPlayer)
+        {
+            if (weaponData != null)
+            {
+                cam = Camera.main;
+                
+                Transform weapUiLayout = GameObject.Find("weapUiPanelLayout").GetComponent<Transform>();
+                weapUiPanelInstance = Instantiate(weaponData.weapUiPanel, weapUiLayout);
+                ammoMagMax = weaponData.ammoMag;
+                ammoMagCurr = ammoMagMax;
+                ammoTotal = weaponData.maxAmmo * ammoStorage.ammoMultiplier;
+                
+                TextMeshProUGUI wnl = weapUiPanelInstance.transform.Find("weaponNameLabel").GetComponent<TextMeshProUGUI>();
+                TextMeshProUGUI wtl = weapUiPanelInstance.transform.Find("weaponTypeLabel").GetComponent<TextMeshProUGUI>();
+                wrsl = weapUiPanelInstance.transform.Find("weaponReloadStateLabel").GetComponent<TextMeshProUGUI>();
+                wrc = weapUiPanelInstance.transform.Find("weaponReloadCount").GetComponent<TextMeshProUGUI>();
+                was = weapUiPanelInstance.transform.Find("weaponAmmoStorage").GetComponent<TextMeshProUGUI>();
+                wnl.text = weaponData.weapName;
+                wtl.text = weaponData.projectileType;
+                wrsl.text = "READY";
+                wrc.text = $"{weaponData.shootInterval}";
+                was.text = $"{ammoMagCurr} / {ammoTotal}";
+                lineRenderer.positionCount = 2;
+                lineRenderer.useWorldSpace = true;
+                if (aimEndpoint != null)
+                {
+                    if (!isLeftWeapon)
+                    {
+                        aimInstance = Instantiate(aimEndpoint, this.gameObject.transform);
+                    }
+                    if (isLeftWeapon)
+                    {
+                        aimInstance = Instantiate(aimEndpoint, this.gameObject.transform);
+                        aimInstance.transform.localRotation = Quaternion.Euler(0, 0, 180f);
+                    }
+                    if (aimInstance != null)
+                    {
+                        aimSr = aimInstance.GetComponent<SpriteRenderer>();
+                        setLineColor(Color.green);
+                    }
+                }
+            }
+        }
+    }
+    void OnWeapIdChanged(int oldi, int newi)
+    {
+        customNetworkManager = NetworkManager.singleton as CustomNetworkManager;
+        weaponData = customNetworkManager.allWeapons[weapIdApplied];
+        weapInstance = Instantiate(weaponData.weaponGameobject, thisTransform);
+        allMuzzles = weapInstance.transform.Cast<Transform>().Where(x => x.name == "muzzle").Select(t => t.gameObject.transform).ToList();
+        allShootPoints = weapInstance.transform.Cast<Transform>().Where(x => x.name == "sp").Select(t => t.gameObject.transform).ToList();
+        foreach (Transform item in allMuzzles)
+        {
+            Instantiate(weaponData.muzzleParticles, item);
+            GameObject svfx = Instantiate(weaponData.muzzleShootVfx, item);
+            svfx.SetActive(false);  
+        }
+        weapPsInstance = weapInstance.GetComponentsInChildren<ParticleSystem>(true).ToList();
+        weapMuzFlashInstance = weapInstance.GetComponentsInChildren<Transform>(true).Where(x => x.CompareTag("muzflash")).Select(t => t.gameObject).ToList();
+    }
+    public IEnumerator spawnVfxMuz(int muz)
+    {
+        if (weapPsInstance[muz] != null)
+        {
+            weapPsInstance[muz].Play();
+        }
+        if (weapMuzFlashInstance[muz] != null)
+        {
+            weapMuzFlashInstance[muz].SetActive(true);
+            yield return flashwait;
+            weapMuzFlashInstance[muz].SetActive(false);
+        }
+    }
+    public void OnWeaponFired(byte oldi, byte newi)
+    {
+        if (isClient)
+        {
+            StartCoroutine(spawnVfxMuz(muznum));
+            muznum++;
+            if (muznum > allMuzzles.Count - 1)
+            {
+                muznum = 0;
+            }
+            Vector3 rot = allShootPoints[spnum].position;
+            spawnProjectile(rot, allShootPoints[spnum].rotation * Quaternion.Euler(0f, 0f, spreadTable[weapshot]), false);
+            spnum++;
+            if (spnum > allShootPoints.Count - 1)
+            {
+                spnum = 0;
+            }
+        }
+    }
+    void setLineColor(Color color)
+    {
+        lineRenderer.startColor = color;
+        lineRenderer.endColor = color;
+        aimSr.color = color;
+    }
+    void spawnProjectile(Vector3 pos, Quaternion rot, bool isserverdriven)
+    {
+        GameObject spawnedShell = Instantiate(weaponData.projectile, pos, rot);
+        spawnedshell = spawnedShell;
+        projectileScript projectileScript = spawnedShell.GetComponent<projectileScript>();
+        projectileScript.gunController = thisgc;
+        projectileScript.isServerDriven = isserverdriven;
+        projectileScript.type = weaponData.projectileType;
+        projectileScript.isHandControlled = weaponData.isHandControlled;
+        projectileScript.trailIndex = weaponData.trailType;
+        projectileScript.turnSpeed = weaponData.projectileTurnSpeed;
+        projectileScript.velocity = weaponData.projectileVelocity;
+        projectileScript.penetration = weaponData.projectilePenetration;
+        projectileScript.penMult = weaponData.heatPenMult;
+        projectileScript.explosiveMass = weaponData.explosiveMass;
+        projectileScript.explosionAngle = weaponData.explosionAngle;
+        projectileScript.damageType = weaponData.damageType;
+        projectileScript.lifetime = weaponData.projectileLifetime;
+        projectileScript.spriteDesrId = weaponData.spriteDsId;
+        projectileScript.clipDsId = weaponData.audioDsId;
+        if (this.netIdentity != null)
+        {
+            projectileScript.shellOwner = this.netIdentity.gameObject;
+        }
+    }
+    [Command] public void CmdSendTargetPoint(Vector3 point)
+    {
+        raycastTargetPoint = point;
+    }
+    [Command] public void CmdToogleFire(bool isfiring)
+    {
+        isFiring = isfiring;
+    }
+    [TargetRpc] void TargetUpdateWeapui(NetworkConnectionToClient conn, byte ammocurr, ushort ammototal, float cd, byte ammomagmax)
+    {
+        rldTween.Kill();
+        if (ammocurr > 0)
+        {
+            wrsl.text = "RELOAD";
+            wrsl.color = Color.red;
+            setLineColor(Color.red);
+            was.text = $"{ammocurr} / {ammototal}";
+            rldTween = DOTween.To(() => cd, x => cd = x, 0f, cd).SetEase(Ease.Linear).OnUpdate(() =>
+            {
+                int currentTenths = Mathf.CeilToInt(cd * 10f);
+                if (currentTenths != _lastTenths) // Сработает строго 10 раз в секунду!
+                {
+                    _lastTenths = currentTenths;
+                    wrc.SetText("{0:1}", currentTenths / 10f);
+                }
+            })
+            .OnComplete(() =>
+            {
+                wrsl.text = "READY";
+                wrsl.color = Color.green;
+                setLineColor(Color.green);
+            });
+        }
+        if (ammocurr == 0 && ammototal > 0)
+        {
+            wrsl.text = "RELOAD";
+            wrsl.color = Color.red;
+            setLineColor(Color.red);
+            was.text = $"{ammocurr} / {ammototal}";
+            rldTween = DOTween.To(() => cd, x => cd = x, 0f, cd).SetEase(Ease.Linear).OnUpdate(() =>
+            {
+                int currentTenths = Mathf.CeilToInt(cd * 10f);
+                if (currentTenths != _lastTenths) // Сработает строго 10 раз в секунду!
+                {
+                    _lastTenths = currentTenths;
+                    wrc.SetText("{0:1}", currentTenths / 10f);
+                }
+            })
+            .OnComplete(() =>
+            {
+                was.text = $"{ammomagmax} / {ammototal - ammomagmax}";
+                wrsl.text = "READY";
+                wrsl.color = Color.green;
+                setLineColor(Color.green);
+            });
+        }
+        if (ammototal <= 0 && ammocurr <= 0)
+        {
+            was.text = $"{ammocurr} / {ammototal}";
+            wrsl.text = "NO AMMO";
+            wrsl.color = Color.red;
+            setLineColor(Color.red);
+        }
+    }
+    void Update()
+    {
+        if (isServer)
+        {
+            cooldownWeap -= Time.deltaTime;
+            if (cooldownWeap < 0)
+            {
+                cooldownWeap = 0;
+            }
+        }
+        if (isClient)
+        {
+            cooldownWeapClient -= Time.deltaTime;
+            if (cooldownWeapClient < 0)
+            {
+                cooldownWeapClient = 0;
+            }
+        }
+        if (isLocalPlayer == true && mechStats.commander.moduleDurability > 0 && ammoStorage.moduleDurability > 0 && weaponData != null)
+        {
+            Vector2 mouseWorldPos = cam.ScreenToWorldPoint(Input.mousePosition);
+            float distance = Vector2.Distance(transform.position, mouseWorldPos);
+            if (isLeftWeapon == true)
+            {
+                if (Input.GetMouseButtonDown(0) && cooldownWeap == 0 && mechStats.controlsEnabled == true)
+                {
+                    CmdToogleFire(true);
+                }
+                if (Input.GetMouseButtonUp(0))
+                {
+                    CmdToogleFire(false);
+                }
+            }
+            if (isLeftWeapon == false)
+            {
+                if (Input.GetMouseButtonDown(1) && cooldownWeap == 0 && mechStats.controlsEnabled == true)
+                {
+                    CmdToogleFire(true);
+                }
+                if (Input.GetMouseButtonUp(1))
+                {
+                    CmdToogleFire(false);
+                }
+            }
+            if (Time.time >= raycastTime && weaponData.isHandControlled == true)
+            {
+                raycastTime = Time.time + raycastInterval;
+                RaycastHit2D hit = Physics2D.Raycast(this.gameObject.transform.position, this.gameObject.transform.up, 100f, LayerMask.GetMask("Obstacle", "armorOther"));
+                if (hit.collider != null)
+                {
+                    CmdSendTargetPoint(hit.point);
+                }
+            }
+            if (lineRenderer != null && mechStats.controlsEnabled == true)
+            {
+                Vector3 startPos = this.gameObject.transform.position;
+                Vector3 direction = this.gameObject.transform.up;
+
+                // 1. Начало линии с отступом 0.2f вперед
+                lineRenderer.SetPosition(0, startPos + direction * 0.1f);
+
+                // 2. Выпускаем 2D-рейкаст на длину distance (расстояние до курсора)
+                RaycastHit2D hit = Physics2D.Raycast(startPos, direction, distance, LayerMask.GetMask("Obstacle", "armorOther"));
+
+                // 3. Определяем конечную точку линии
+                if (hit.collider != null)
+                {
+                    // Если на пути к курсору есть препятствие — упираемся в него
+                    Vector3 stopPoint = (Vector3)hit.point - direction * 0.1f;
+                    if (aimInstance != null)
+                    {
+                        aimInstance.transform.position = hit.point;
+                    }
+                    lineRenderer.SetPosition(1, stopPoint);
+                }
+                else
+                {
+                    // Если препятствий нет — тянем линию ровно на дистанцию курсора (distance)
+                    Vector3 endPosition = startPos + direction * distance;
+                    Vector3 stopPoint = endPosition - direction * 0.1f;
+                    
+                    if (aimInstance != null)
+                    {
+                        aimInstance.transform.position = endPosition;
+                    }
+                    lineRenderer.SetPosition(1, stopPoint);
+                }
+            }
+        }
+        if (weaponData != null)
+        {
+            if (isServer)
+            {
+                if (ammoMagCurr <= 0 && cooldownWeap == 0 && ammoTotal > 0)
+                {
+                    ammoMagCurr = ammoMagMax;
+                    ammoTotal -= ammoMagCurr;
+                }
+                if (cooldownWeap == 0 && ammoTotal >= 0 && ammoMagCurr > 0)
+                {
+                    reloadCompleted = true;
+                }
+            }
+            if (isServer && isFiring == true && cooldownWeap == 0 && reloadCompleted == true)
+            {
+                if (ammoMagCurr > 0)
+                {
+                    muznum++;
+                    if (muznum > allMuzzles.Count - 1)
+                    {
+                        muznum = 0;
+                    }
+                    ammoMagCurr--;
+                    weapshot++;
+                    Vector3 rot = allShootPoints[spnum].position;
+                    spawnProjectile(rot, allShootPoints[spnum].rotation * Quaternion.Euler(0f, 0f, spreadTable[weapshot]), true);
+
+                    reloadCompleted = false;
+                    spnum++;
+                    if (spnum > allShootPoints.Count - 1)
+                    {
+                        spnum = 0;
+                    }
+                    if (ammoMagCurr > 0)
+                    {
+                        cooldownWeap = weaponData.shootInterval;
+                    }   
+                    if (ammoMagCurr <= 0 && ammoTotal >= ammoMagMax)
+                    {
+                        cooldownWeap = weaponData.ammoMagReload * mechStats.reloadSpeedAdd;
+                    }
+                    TargetUpdateWeapui(connectionToClient, (byte)ammoMagCurr, (ushort)ammoTotal, cooldownWeap, (byte)ammoMagMax);
+                }
+            }
+        }
+    }
+    private void FixedUpdate()
+    {
+        if (aimingDrive.moduleDurability > 0 && mechStats.commander.moduleDurability > 0 && mechStats.controlsEnabled == true)
+        {
+            if (isLocalPlayer)
+            {
+                RotateLocal();
+            }
+            else
+            {
+                RotateRemote();
+            }
+        }
+    }
+
+    private void RotateLocal()
+    {
+        if (!Application.isFocused)
+            return;
+
+        if (cam == null)
+            cam = Camera.main;
+
+        Vector3 mouse = cam.ScreenToWorldPoint(Input.mousePosition);
+        mouse.z = 0;
+
+        Vector2 dir = mouse - transform.position;
+
+        float worldAngle =
+            Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg - 90f;
+
+        float localAngle =
+            Mathf.DeltaAngle(
+                turret.eulerAngles.z,
+                worldAngle);
+
+        localAngle = Mathf.Clamp(
+            localAngle,
+            minAngle,
+            maxAngle);
+
+        float current = transform.localEulerAngles.z;
+
+        float newAngle =
+            Mathf.MoveTowardsAngle(
+                current,
+                localAngle,
+                rotationSpeed * mechStats.turretRotationSpeedAdd * Time.deltaTime);
+
+        transform.localRotation =
+            Quaternion.Euler(0, 0, newAngle);
+
+        if (Time.time >= _nextSendTime && Mathf.Abs(Mathf.DeltaAngle(lastSentAngle, localAngle)) >= sendThreshold)
+        {
+            _nextSendTime = Time.time + sendInterval;
+            lastSentAngle = localAngle;
+            CmdSetGunAngle(localAngle);
+        }
+    }
+
+    private void RotateRemote()
+    {
+        float current = transform.localEulerAngles.z;
+
+        float newAngle =
+            Mathf.MoveTowardsAngle(
+                current,
+                targetNetworkAngle,
+                rotationSpeed * mechStats.turretRotationSpeedAdd * Time.deltaTime);
+
+        transform.localRotation =
+            Quaternion.Euler(0, 0, newAngle);
+    }
+
+    [Command(requiresAuthority = true)]
+    private void CmdSetGunAngle(float angle)
+    {
+        syncedAngle = angle;
+        targetNetworkAngle = angle;
+    }
+
+    private void OnAngleChanged(float oldAngle, float newAngle)
+    {
+        if (isLocalPlayer)
+            return;
+
+        targetNetworkAngle = newAngle;
+    }
+}
